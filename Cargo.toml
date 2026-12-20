@@ -1,0 +1,47 @@
+[workspace]
+resolver = "3"
+members = [".", "crates/openbnet-account", "crates/openbnet-gamelogin"]
+default-members = ["."]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "GPL-3.0-or-later"
+authors = ["Faugus", "The openbnet contributors"]
+
+[workspace.dependencies]
+openbnet-core = { git = "https://github.com/GloriousEggroll/openbnet", rev = "2580f11e75ae73b0777c2c94ed8ca23a1ba4b8f7" }
+openbnet-install = { git = "https://github.com/GloriousEggroll/openbnet", rev = "2580f11e75ae73b0777c2c94ed8ca23a1ba4b8f7" }
+openbnet-runner = { git = "https://github.com/GloriousEggroll/openbnet", rev = "2580f11e75ae73b0777c2c94ed8ca23a1ba4b8f7" }
+openbnet-weblogin = { git = "https://github.com/GloriousEggroll/openbnet", rev = "2580f11e75ae73b0777c2c94ed8ca23a1ba4b8f7" }
+openbnet-account = { path = "crates/openbnet-account" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[package]
+name = "lazypeon"
+description = "Command-line Battle.net client, built on openbnet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+openbnet-core.workspace = true
+openbnet-install.workspace = true
+openbnet-runner.workspace = true
+openbnet-account.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap = { version = "4", features = ["derive"] }
+signal-hook = "0.3"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
