@@ -1,0 +1,61 @@
+name: Release
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  LLVM_MINGW: llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnullvm
+
+      - name: Check tag matches crate version
+        run: |
+          version="$(cargo pkgid -p lazypeon | sed 's/.*[#@]//')"
+          test "$GITHUB_REF_NAME" = "v$version"
+
+      - name: Install llvm-mingw
+        run: |
+          curl -fsSL "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$LLVM_MINGW.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
+
+      - name: Build lazypeon
+        run: cargo build --release --locked
+
+      - name: Build openbnet-gamelogin.exe
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER: x86_64-w64-mingw32-clang
+        run: cargo build --release --locked -p openbnet-gamelogin --target x86_64-pc-windows-gnullvm
+
+      - name: Collect files
+        run: |
+          mkdir dist
+          cp target/release/lazypeon dist/
+          cp target/x86_64-pc-windows-gnullvm/release/openbnet-gamelogin.exe dist/
+          cd dist
+          sha256sum lazypeon openbnet-gamelogin.exe > SHA256SUMS.txt
+
+      - name: Publish release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "lazypeon $GITHUB_REF_NAME" --generate-notes
+          fi
