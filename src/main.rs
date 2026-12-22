@@ -259,7 +259,7 @@ fn status(context: &Context, as_json: bool) -> Result<(), String> {
     let profile = account.saved_profile();
     let library = account.cached_library();
     let value = json!({
-        "signed_in": profile.is_some(),
+        "signed_in": profile.is_some() && account.has_login(),
         "battle_tag": profile.as_ref().and_then(|profile| profile.battle_tag.clone()),
         "account_id": profile.as_ref().and_then(|profile| profile.account_id),
         "library_fetched_at": library.as_ref().map(|library| library.fetched_at),

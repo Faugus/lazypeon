@@ -505,6 +505,10 @@ impl Account {
         self.store().profile()
     }
 
+    pub fn has_login(&self) -> bool {
+        client::login(&self.store().quiet()).ok().flatten().is_some()
+    }
+
     /// The library as it was last fetched. Does not use the network.
     pub fn cached_library(&self) -> Option<Library> {
         self.store().library()
