@@ -727,7 +727,7 @@ fn launch_game(
     let signed_in = account.saved_profile().is_some();
     let mut login = None;
     if !offline && signed_in {
-        let library = account.cached_library();
+        let library = account.cached_library().or_else(|| account.refresh_library().ok());
         let license = library
             .as_ref()
             .and_then(|library| launch::license_for(library, title, variant, product, region, chosen.as_deref()));
