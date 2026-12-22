@@ -94,6 +94,7 @@ impl LoginServer for Unused {
 }
 
 /// For when there is no window to show a page in: the user signs in again.
+#[cfg(test)]
 pub(crate) fn no_check(_page: String) -> Result<GameToken, Error> {
     Err(Error::SessionExpired)
 }
@@ -135,13 +136,24 @@ pub(crate) fn token(
     if server.held_off() {
         return Err(Error::LoginServer("the account is in use somewhere else".to_owned()));
     }
-    match server.tokens(&login, &[program], &mut no_check) {
+    match server.tokens(&login, &[program], &mut |page| Err(Error::Checkpoint(page))) {
         Ok(mut found) => Ok(found.tokens.pop()),
+        Err(Error::Checkpoint(page)) => {
+            note_refusal(store, program, "the login server wants a page seen");
+            Err(Error::Checkpoint(page))
+        }
         Err(Error::SessionExpired) => {
+            note_refusal(store, program, "the login server refused the login; it was forgotten");
             forget_login(store)?;
             Ok(None)
         }
         Err(error) => Err(error),
+    }
+}
+
+fn note_refusal(store: &Store, program: &str, reason: &str) {
+    if let Some(data_dir) = store.dir.parent() {
+        crate::add_line(&data_dir.join("logs"), &format!("{} {program}: {reason}", crate::unix_seconds()));
     }
 }
 

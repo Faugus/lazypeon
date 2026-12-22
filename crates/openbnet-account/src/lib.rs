@@ -871,7 +871,7 @@ impl Account {
 
 /// Adds `line` to the notes about refused sessions, of which the last ones
 /// are kept.
-fn add_line(logs: &Path, line: &str) {
+pub(crate) fn add_line(logs: &Path, line: &str) {
     const KEPT: usize = 200;
     const NAME: &str = "session.log";
     let old = std::fs::read_to_string(logs.join(NAME)).unwrap_or_default();
@@ -900,7 +900,7 @@ fn dump_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn unix_seconds() -> u64 {
+pub(crate) fn unix_seconds() -> u64 {
     u64::try_from(http::unix_now()).unwrap_or(0)
 }
 

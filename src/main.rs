@@ -737,7 +737,8 @@ fn launch_game(
                 None => eprintln!("[cli] WARNING: {} is missing, the game will ask to sign in", openbnet_runner::login::HELPER),
                 Some(helper) => match account.game_token(&handoff.program) {
                     Ok(Some(token)) => login = Some((helper, handoff, token)),
-                    Ok(None) => eprintln!("[cli] WARNING: sign in again to start games signed in"),
+                    Ok(None) => return Err("SIGN_IN required: the login server no longer takes the saved login".to_owned()),
+                    Err(openbnet_account::Error::Checkpoint(page)) => return Err(format!("CHECKPOINT {page}")),
                     Err(error) => eprintln!("[cli] WARNING: no login for the game: {error}"),
                 },
             },
