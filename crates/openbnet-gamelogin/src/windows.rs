@@ -85,7 +85,7 @@ pub fn main() -> ExitCode {
     let family = Job::new();
 
     let mut game = Command::new(&request.exe);
-    game.args(&request.args).stdin(Stdio::null());
+    game.args(&request.args).args(std::env::args_os().skip(2)).stdin(Stdio::null());
     // Games look for their files relative to their own folder.
     if let Some(dir) = Path::new(&request.exe).parent() {
         game.current_dir(dir);

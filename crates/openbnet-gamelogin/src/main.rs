@@ -3,9 +3,10 @@
 //! Wine prefix, because the token is encrypted with the Windows user's key
 //! (`CryptProtectData`), which only exists there.
 //!
-//! The only argument is the path of a file with one JSON object, deleted as
+//! The first argument is the path of a file with one JSON object, deleted as
 //! soon as it is read. The launcher creates it readable by its owner only.
 //! (Standard input would be neater but does not get through umu.)
+//! Any further arguments are passed on to the game, after those in the file.
 //!
 //! `{"key":"WoW","values":{"REGION":"US"},"secrets":{"WEB_TOKEN":"…"},
 //!   "exe":"Z:\\…\\Wow.exe","args":["-launcherlogin"]}`
