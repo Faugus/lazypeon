@@ -15,6 +15,7 @@ use openbnet_runner::prefix::registry_texts;
 const MULTI_ACCOUNT_TITLE: &str = "wow";
 const MULTI_ACCOUNT_PROGRAM: &str = "WoW";
 const TEST_REGION: &str = "XX";
+const LOGIN_REGIONS: [&str; 3] = ["US", "EU", "KR"];
 
 pub fn is_classic(product: &str) -> bool {
     openbnet_core::classic::find(product).is_some() || matches!(product, "w2bn" | "drtl")
@@ -152,6 +153,18 @@ pub fn handoff(license: &License, product: &str) -> Option<Handoff> {
     })
 }
 
+/// Hearthstone reads the login servers from the Battle.net app's launch options
+/// and does not start without them.
+fn login_servers() -> BTreeMap<String, String> {
+    LOGIN_REGIONS
+        .iter()
+        .map(|region| {
+            let host = format!("{}.actual.battle.net", region.to_ascii_lowercase());
+            (format!("CONNECTION_STRING_{region}"), host)
+        })
+        .collect()
+}
+
 pub fn write_request(
     dir: &Path,
     game_id: &str,
@@ -164,6 +177,7 @@ pub fn write_request(
         "key": handoff.program,
         "values": handoff.values,
         "secrets": { "WEB_TOKEN": token },
+        "shared": { "BNA": login_servers() },
         "exe": windows_path(exe),
         "args": args,
     });

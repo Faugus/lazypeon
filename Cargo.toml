@@ -11,10 +11,10 @@ license = "GPL-3.0-or-later"
 authors = ["Faugus", "The openbnet contributors"]
 
 [workspace.dependencies]
-openbnet-core = { git = "https://github.com/GloriousEggroll/openbnet", rev = "2580f11e75ae73b0777c2c94ed8ca23a1ba4b8f7" }
-openbnet-install = { git = "https://github.com/GloriousEggroll/openbnet", rev = "2580f11e75ae73b0777c2c94ed8ca23a1ba4b8f7" }
-openbnet-runner = { git = "https://github.com/GloriousEggroll/openbnet", rev = "2580f11e75ae73b0777c2c94ed8ca23a1ba4b8f7" }
-openbnet-weblogin = { git = "https://github.com/GloriousEggroll/openbnet", rev = "2580f11e75ae73b0777c2c94ed8ca23a1ba4b8f7" }
+openbnet-core = { git = "https://github.com/GloriousEggroll/openbnet", rev = "092542365b69bc0a43e825d21e4ff7fa62acddcb" }
+openbnet-install = { git = "https://github.com/GloriousEggroll/openbnet", rev = "092542365b69bc0a43e825d21e4ff7fa62acddcb" }
+openbnet-runner = { git = "https://github.com/GloriousEggroll/openbnet", rev = "092542365b69bc0a43e825d21e4ff7fa62acddcb" }
+openbnet-weblogin = { git = "https://github.com/GloriousEggroll/openbnet", rev = "092542365b69bc0a43e825d21e4ff7fa62acddcb" }
 openbnet-account = { path = "crates/openbnet-account" }
 
 serde = { version = "1", features = ["derive"] }

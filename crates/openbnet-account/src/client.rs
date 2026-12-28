@@ -68,8 +68,17 @@ impl LoginServer for Online {
     ) -> Result<Tokens, Error> {
         let mut connection = bgs::Connection::open("us")?;
         let mut verdict = connection.sign_in(login)?;
+        // How it went, for finding out why a session ended: never the page,
+        // which can hold a token, nor any token.
         if let Verdict::Checkpoint(page) = verdict {
-            verdict = connection.sign_in(&check(page)?)?;
+            let renewed = check(page)?;
+            verdict = connection.sign_in_after_checkpoint("us", &renewed)?;
+            let after = match verdict {
+                Verdict::SignedIn(_) => "took the new login",
+                Verdict::Refused => "refused the new login",
+                Verdict::Checkpoint(_) => "asked for another checkpoint",
+            };
+            eprintln!("openbnet: after the checkpoint, the login server {after}");
         }
         let Verdict::SignedIn(account) = verdict else {
             return Err(Error::SessionExpired);
@@ -147,6 +156,7 @@ pub(crate) fn token(
             forget_login(store)?;
             Ok(None)
         }
+        Err(Error::NoWindow(_) | Error::BrowserClosed | Error::Cancelled) => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -175,7 +185,10 @@ pub(crate) fn open_site(
     if !state.authenticated {
         return Err(Error::SessionExpired);
     }
-    *cookies = jar;
+    let mut merged: Vec<Cookie> =
+        cookies.iter().filter(|c| crate::cookies::is_login_cookie(c)).cloned().collect();
+    merged.extend(jar);
+    *cookies = crate::cookies::keep(merged, crate::http::unix_now());
     Ok(state)
 }
 
@@ -297,6 +310,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_checkpoint_is_handed_on_and_keeps_the_stored_login() {
+        const PAGE: &str = "https://us.account.battle.net/login/challenge/test";
+        struct CheckpointServer;
+        impl LoginServer for CheckpointServer {
+            fn tokens(
+                &self,
+                _login: &GameToken,
+                _programs: &[&str],
+                check: Check,
+            ) -> Result<Tokens, Error> {
+                check(PAGE.to_owned())?;
+                unreachable!()
+            }
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let store = store(temp.path(), LOGIN);
+        let asked = token(&store, &CheckpointServer, "WoW");
+        assert!(matches!(asked, Err(Error::Checkpoint(page)) if page == PAGE));
+        assert_eq!(login(&store).unwrap().unwrap().secret(), LOGIN);
+    }
+
+    #[test]
     fn every_launch_gets_a_token_of_its_own() {
         let temp = tempfile::tempdir().unwrap();
         let store = store(temp.path(), LOGIN);
@@ -373,7 +409,9 @@ pub(crate) mod tests {
         let expired = ensure_session(&store, &FakeSite, &Unused, &mut cookies);
         assert!(matches!(expired, Err(Error::SessionExpired)));
         assert!(login(&store).unwrap().is_some(), "kept for when it is switched on");
-        assert!(matches!(Unused.tokens(&login(&store).unwrap().unwrap(), &["WoW"], &mut no_check), Err(Error::ServicesOff)));
+        let stored = login(&store).unwrap().unwrap();
+        let tokens = Unused.tokens(&stored, &["WoW"], &mut no_check);
+        assert!(matches!(tokens, Err(Error::ServicesOff)));
     }
 
     #[test]
@@ -395,6 +433,43 @@ pub(crate) mod tests {
         let server = FakeServer::default();
         let state = ensure_session(&store, &FakeSite, &server, &mut cookies).unwrap();
         assert_eq!((state.account_id, cookies[0].name.as_str()), (Some(77), "new"));
+
+        let mut cookies = vec![
+            cookie("old"),
+            Cookie {
+                name: "bnet.pam".to_owned(),
+                value: "secret-pam".to_owned(),
+                domain: ".battle.net".to_owned(),
+                path: "/login".to_owned(),
+                secure: true,
+                http_only: true,
+                expires: None,
+                same_site: None,
+            },
+            Cookie {
+                name: "bnet.extra".to_owned(),
+                value: "secret-extra".to_owned(),
+                domain: ".battle.net".to_owned(),
+                path: "/login".to_owned(),
+                secure: true,
+                http_only: true,
+                expires: None,
+                same_site: None,
+            },
+            Cookie {
+                name: "BA-tassadar".to_owned(),
+                value: "secret-tass".to_owned(),
+                domain: "us.account.battle.net".to_owned(),
+                path: "/".to_owned(),
+                secure: true,
+                http_only: true,
+                expires: None,
+                same_site: None,
+            },
+        ];
+        open_site(&FakeSite, &GameToken::new("token-App".to_owned()), &mut cookies).unwrap();
+        let names: Vec<_> = cookies.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["bnet.pam", "bnet.extra", "BA-tassadar", "new"]);
 
         forget_login(&store).unwrap();
         let mut cookies = vec![cookie("old")];

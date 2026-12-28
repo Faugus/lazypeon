@@ -6,7 +6,7 @@
 //! The messages are protocol buffers inside a web socket. Only the few that
 //! are needed exist here, and openbnet says in them that it is openbnet.
 
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use tungstenite::client::IntoClientRequest;
@@ -50,6 +50,8 @@ const AUTHENTICATION_LISTENER: u32 = 0x7124_0E35;
 const ON_LOGON_COMPLETE: u32 = 5;
 const CHALLENGE_LISTENER: u32 = 0xBBDA_171F;
 const ON_EXTERNAL_CHALLENGE: u32 = 3;
+/// `ERROR_TOKEN_NOT_FOUND` on `OnLogonComplete`: the server no longer accepts the token.
+const TOKEN_NOT_FOUND: u64 = 49;
 const LOGON_COMPLETE: Incoming =
     Incoming::Call { service: AUTHENTICATION_LISTENER, method: ON_LOGON_COMPLETE };
 const CHALLENGE: Incoming =
@@ -245,6 +247,31 @@ fn trouble(message: impl Into<String>) -> Error {
     Error::LoginServer(message.into())
 }
 
+/// Connects to the first address that answers, IPv4 first, within `timeout` overall.
+///
+/// A resolver can answer with a synthesized NAT64 address this network cannot
+/// route to ahead of the native one, so stopping at the first address makes
+/// sign-in hang until the timeout on such a network.
+fn dial(addresses: &[SocketAddr], timeout: Duration) -> std::io::Result<TcpStream> {
+    let deadline = Instant::now() + timeout;
+    let ordered = addresses
+        .iter()
+        .filter(|address| address.is_ipv4())
+        .chain(addresses.iter().filter(|address| !address.is_ipv4()));
+    let mut last = None;
+    for address in ordered {
+        let Some(left) = deadline.checked_duration_since(Instant::now()) else { break };
+        if left.is_zero() {
+            break;
+        }
+        match TcpStream::connect_timeout(address, left) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last = Some(error),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no address")))
+}
+
 /// The token in an answer. The error says no more than its form.
 fn token_in(answer: &[u8], program: &str) -> Result<GameToken, Error> {
     let token = bytes_in(answer, 1).unwrap_or_default();
@@ -294,6 +321,22 @@ impl Connection {
         Ok(connection)
     }
 
+    /// Signs in with a renewed checkpoint token, reopening the connection once
+    /// if the previous socket closed while the user completed the checkpoint.
+    pub(crate) fn sign_in_after_checkpoint(
+        &mut self,
+        region: &str,
+        token: &GameToken,
+    ) -> Result<Verdict, Error> {
+        match self.sign_in(token) {
+            Err(_) if !self.is_open() => {
+                *self = Connection::open(region)?;
+                self.sign_in(token)
+            }
+            other => other,
+        }
+    }
+
     /// Signs in with a token from the sign-in page of the client.
     pub fn sign_in(&mut self, token: &GameToken) -> Result<Verdict, Error> {
         let mut verify = Vec::new();
@@ -311,6 +354,7 @@ impl Connection {
         }
         match number_in(&body, 1) {
             None | Some(0) => {}
+            Some(TOKEN_NOT_FOUND) => return Ok(Verdict::Refused),
             Some(code) => return Err(trouble(format!("sign-in refused with code {code}"))),
         }
         // An account is a pair of numbers, the second of which is its own.
@@ -334,11 +378,13 @@ impl Connection {
         request
             .headers_mut()
             .insert("Sec-WebSocket-Protocol", HeaderValue::from_static("v1.rpc.battle.net"));
-        let address = std::net::ToSocketAddrs::to_socket_addrs(&(host, PORT))
+        let addresses: Vec<SocketAddr> = std::net::ToSocketAddrs::to_socket_addrs(&(host, PORT))
             .map_err(|error| trouble(error.to_string()))?
-            .next()
-            .ok_or_else(|| trouble("no address"))?;
-        let stream = TcpStream::connect_timeout(&address, TIMEOUT)
+            .collect();
+        if addresses.is_empty() {
+            return Err(trouble("no address"));
+        }
+        let stream = dial(&addresses, TIMEOUT)
             .and_then(|stream| {
                 // All of a greeting may take this long: one cut short cannot
                 // be taken up again.
@@ -420,10 +466,14 @@ impl Connection {
                 return Err(self.drop_with("the server closed the connection"));
             }
             Ok(_) => return Ok(Read::Nothing),
+            // A signal interrupts a read with a timeout instead of letting
+            // it go on.
             Err(tungstenite::Error::Io(error))
                 if matches!(
                     error.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
                 ) =>
             {
                 return Ok(Read::TimedOut);
@@ -726,6 +776,48 @@ mod tests {
         assert!(!connection.is_open());
         assert_eq!(connection.goodbye, Some(3020));
         assert!(connection.call(CONNECTION, CONNECT, &[]).is_err(), "stays closed");
+    }
+
+    #[test]
+    fn token_not_found_is_refused() {
+        let (mut connection, mut server) = on_this_computer(Duration::from_secs(5));
+        let token = GameToken::new("US-0123456789abcdef0123456789abcdef-1".to_owned());
+        let client = std::thread::spawn(move || connection.sign_in(&token));
+        let (asked, rpc_token) = read_by_server(&mut server);
+        let verify = Incoming::Call { service: AUTHENTICATION, method: VERIFY_WEB_CREDENTIALS };
+        assert!(asked == verify);
+        server.send(Message::binary(answer_frame(rpc_token, &[]))).unwrap();
+        let mut body = Vec::new();
+        number(&mut body, 1, TOKEN_NOT_FOUND);
+        let complete = frame(AUTHENTICATION_LISTENER, ON_LOGON_COMPLETE, 1, &body);
+        server.send(Message::binary(complete)).unwrap();
+        assert!(matches!(client.join().unwrap().unwrap(), Verdict::Refused));
+    }
+
+    #[test]
+    fn dial_reaches_past_a_dead_first_address() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let live = listener.local_addr().unwrap();
+        let dead = {
+            let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+            taken.local_addr().unwrap()
+        };
+        let stream = dial(&[dead, live], Duration::from_secs(5)).unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), live);
+    }
+
+    #[test]
+    fn dial_reports_the_last_address_when_none_answer() {
+        use std::net::TcpListener;
+
+        let dead = {
+            let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+            taken.local_addr().unwrap()
+        };
+        assert!(dial(&[dead], Duration::from_millis(200)).is_err());
+        assert!(dial(&[], Duration::from_millis(200)).is_err());
     }
 
     #[test]
