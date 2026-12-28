@@ -811,6 +811,22 @@ impl Account {
         client::token(&self.store(), self.server(), program)
     }
 
+    /// Like [`Account::game_token`], with the login that a checkpoint page
+    /// ended with, which replaces the stored one once the server took it.
+    pub fn game_token_with_login(
+        &self,
+        program: &str,
+        login: &GameToken,
+    ) -> Result<Option<GameToken>, Error> {
+        if !self.uses_services() {
+            return Err(Error::ServicesOff);
+        }
+        let mut checkpoint = |page: String| Err(Error::Checkpoint(page));
+        let mut found = client::Online.tokens(login, &[program], &mut checkpoint)?;
+        client::save_login(&self.store(), login)?;
+        Ok(found.tokens.pop())
+    }
+
     /// Signs in to openbnet again in a window that says it is for the game
     /// `name`, and returns a token for it. Errors are those of
     /// [`Account::sign_in`] with [`Surface::Window`], and

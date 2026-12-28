@@ -106,6 +106,8 @@ enum Command {
         prefix: Option<PathBuf>,
         #[arg(long)]
         license: Option<String>,
+        #[arg(long)]
+        login: Option<String>,
     },
 }
 
@@ -205,8 +207,8 @@ fn main() -> ExitCode {
         Command::Uninstall { product, keep_files } => uninstall(&context, &product, keep_files),
         Command::Installed { json } => installed(&context, json),
         Command::Licenses { product, json } => licenses(&context, &product, json),
-        Command::Launch { product, json, offline, prefix, license } => {
-            launch_game(&context, &product, json, offline, prefix, license)
+        Command::Launch { product, json, offline, prefix, license, login } => {
+            launch_game(&context, &product, json, offline, prefix, license, login)
         }
     };
     match result {
@@ -231,8 +233,7 @@ fn auth(context: &Context, url: bool, token: Option<String>, delete: bool) -> Re
         eprintln!("[cli] INFO: Sign in at the address above, then run: lazypeon auth --token <ST or final address>");
         return Ok(());
     };
-    let secret = token_in(&given).ok_or("that is not a Battle.net sign-in token")?;
-    let login = GameToken::parse(&secret).ok_or("that is not a Battle.net sign-in token")?;
+    let login = parse_login(&given)?;
     let profile = account.sign_in_with_login(login).map_err(|error| match error {
         openbnet_account::Error::Checkpoint(page) => format!("CHECKPOINT {page}"),
         other => other.to_string(),
@@ -243,6 +244,12 @@ fn auth(context: &Context, url: bool, token: Option<String>, delete: bool) -> Re
         "account_id": profile.account_id,
     }));
     Ok(())
+}
+
+fn parse_login(given: &str) -> Result<GameToken, String> {
+    token_in(given)
+        .and_then(|secret| GameToken::parse(&secret))
+        .ok_or_else(|| "that is not a Battle.net sign-in token".to_owned())
 }
 
 fn token_in(given: &str) -> Option<String> {
@@ -661,6 +668,17 @@ fn licenses(context: &Context, product: &str, as_json: bool) -> Result<(), Strin
     Ok(())
 }
 
+fn game_token(
+    account: &Account,
+    program: &str,
+    renewed: Option<&GameToken>,
+) -> Result<Option<GameToken>, openbnet_account::Error> {
+    match renewed {
+        Some(login) => account.game_token_with_login(program, login),
+        None => account.game_token(program),
+    }
+}
+
 fn launch_game(
     context: &Context,
     product: &str,
@@ -668,7 +686,9 @@ fn launch_game(
     offline: bool,
     prefix: Option<PathBuf>,
     chosen: Option<String>,
+    renewed: Option<String>,
 ) -> Result<(), String> {
+    let renewed = renewed.as_deref().map(parse_login).transpose()?;
     let (title, variant) = resolve(product)?;
     let product = variant.product;
     check_supported(product)?;
@@ -735,9 +755,10 @@ fn launch_game(
         match handoff {
             Some(handoff) => match openbnet_runner::login::install_helper(&context.paths.config) {
                 None => eprintln!("[cli] WARNING: {} is missing, the game will ask to sign in", openbnet_runner::login::HELPER),
-                Some(helper) => match account.game_token(&handoff.program) {
+                Some(helper) => match game_token(&account, &handoff.program, renewed.as_ref()) {
                     Ok(Some(token)) => login = Some((helper, handoff, token)),
                     Ok(None) => return Err("SIGN_IN required: the login server no longer takes the saved login".to_owned()),
+                    Err(openbnet_account::Error::SessionExpired) => return Err("SIGN_IN required: the login server refused the new login".to_owned()),
                     Err(openbnet_account::Error::Checkpoint(page)) => return Err(format!("CHECKPOINT {page}")),
                     Err(error) => eprintln!("[cli] WARNING: no login for the game: {error}"),
                 },
